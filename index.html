@@ -1,0 +1,153 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+
+  <style>
+    :root {
+      color-scheme: light dark;
+    }
+
+    body {
+      margin: 0;
+      height: 100vh;
+      font-family: system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+      background: transparent;
+      color: light-dark(#111, #f5f5f5);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .player {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 8px 10px;
+      border-radius: 999px;
+    }
+
+    button {
+      width: 34px;
+      height: 34px;
+      border: 1px solid light-dark(#ddd, #333);
+      border-radius: 999px;
+      background: light-dark(#fff, #111);
+      color: light-dark(#111, #f5f5f5);
+      font-size: 14px;
+      cursor: pointer;
+    }
+
+    .label {
+      font-size: 14px;
+      opacity: 0.75;
+      white-space: nowrap;
+    }
+
+    input[type="range"] {
+      width: 70px;
+    }
+  </style>
+</head>
+
+<body>
+  <div class="player">
+    <button id="toggle">▶</button>
+    <div class="label">brown noise</div>
+    <input id="volume" type="range" min="0" max="0.8" step="0.01" value="0.22" />
+  </div>
+
+  <script>
+    const toggle = document.getElementById("toggle");
+    const volume = document.getElementById("volume");
+
+    let audioCtx;
+    let gainNode;
+    let noiseNode;
+    let isPlaying = false;
+
+    async function setupAudio() {
+      if (audioCtx) return;
+
+      audioCtx = new AudioContext();
+
+      const processorCode = `
+        class BrownNoiseProcessor extends AudioWorkletProcessor {
+          constructor() {
+            super();
+            this.lastOutL = 0;
+            this.lastOutR = 0;
+          }
+
+          process(inputs, outputs) {
+            const output = outputs[0];
+            const left = output[0];
+            const right = output[1] || output[0];
+
+            for (let i = 0; i < left.length; i++) {
+              const whiteL = Math.random() * 2 - 1;
+              const whiteR = Math.random() * 2 - 1;
+
+              this.lastOutL = (this.lastOutL + 0.02 * whiteL) / 1.02;
+              this.lastOutR = (this.lastOutR + 0.02 * whiteR) / 1.02;
+
+              left[i] = this.lastOutL * 3.5;
+              right[i] = this.lastOutR * 3.5;
+            }
+
+            return true;
+          }
+        }
+
+        registerProcessor("brown-noise-processor", BrownNoiseProcessor);
+      `;
+
+      const blob = new Blob([processorCode], { type: "application/javascript" });
+      const url = URL.createObjectURL(blob);
+
+      await audioCtx.audioWorklet.addModule(url);
+      URL.revokeObjectURL(url);
+
+      gainNode = audioCtx.createGain();
+      gainNode.gain.value = Number(volume.value);
+
+      noiseNode = new AudioWorkletNode(audioCtx, "brown-noise-processor", {
+        numberOfOutputs: 1,
+        outputChannelCount: [2]
+      });
+
+      noiseNode.connect(gainNode);
+      gainNode.connect(audioCtx.destination);
+    }
+
+    async function play() {
+      await setupAudio();
+      await audioCtx.resume();
+      isPlaying = true;
+      toggle.textContent = "Ⅱ";
+    }
+
+    async function pause() {
+      if (!audioCtx) return;
+      await audioCtx.suspend();
+      isPlaying = false;
+      toggle.textContent = "▶";
+    }
+
+    toggle.addEventListener("click", async () => {
+      if (isPlaying) {
+        await pause();
+      } else {
+        await play();
+      }
+    });
+
+    volume.addEventListener("input", () => {
+      if (gainNode) {
+        gainNode.gain.value = Number(volume.value);
+      }
+    });
+  </script>
+</body>
+</html>
